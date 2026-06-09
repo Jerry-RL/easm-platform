@@ -1,0 +1,26 @@
+{
+  "name": "easm-scanner",
+  "version": "0.1.0",
+  "description": "EASM Platform Scanner Worker",
+  "type": "module",
+  "main": "src/worker.js",
+  "scripts": {
+    "dev": "node --env-file=../.env --watch src/worker.js",
+    "start": "node --env-file=../.env src/worker.js",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "bull": "^4.16.5",
+    "dotenv": "^16.5.0",
+    "ioredis": "^5.6.1",
+    "mongoose": "^8.15.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.28.0",
+    "eslint": "^9.28.0",
+    "globals": "^16.2.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

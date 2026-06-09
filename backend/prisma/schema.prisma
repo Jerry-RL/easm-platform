@@ -1,0 +1,476 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== 组织与用户 ====================
+
+model Organization {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String   @db.VarChar(128)
+  code         String   @unique @db.VarChar(64)
+  parentId     String?  @map("parent_id") @db.Uuid
+  level        Int      @default(1) @db.SmallInt
+  contactName  String?  @map("contact_name") @db.VarChar(64)
+  contactEmail String?  @map("contact_email") @db.VarChar(128)
+  status       String   @default("active") @db.VarChar(20)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  parent   Organization?  @relation("OrgTree", fields: [parentId], references: [id])
+  children Organization[] @relation("OrgTree")
+
+  users      User[]
+  clues      AssetClue[]
+  assets     Asset[]
+  scanTasks  ScanTask[]
+  auditLogs  AuditLog[]
+  monitorPolicies      MonitorPolicy[]
+  alertRules           AlertRule[]
+  alerts               Alert[]
+  notificationChannels NotificationChannel[]
+  risks                Risk[]
+  tickets              Ticket[]
+  attackPaths          AttackPath[]
+
+  @@index([parentId], map: "idx_org_parent_id")
+  @@map("organizations")
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique @db.VarChar(128)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  name         String    @db.VarChar(64)
+  role         String    @db.VarChar(32)
+  orgId        String    @map("org_id") @db.Uuid
+  dataScope    String    @default("org_tree") @map("data_scope") @db.VarChar(32)
+  status       String    @default("active") @db.VarChar(20)
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  auditLogs    AuditLog[]
+  createdClues AssetClue[]  @relation("ClueCreator")
+  scanTasks    ScanTask[]   @relation("TaskCreator")
+  ownedAssets  Asset[]      @relation("AssetOwner")
+  assignedTickets Ticket[]  @relation("TicketAssignee")
+  createdTickets  Ticket[]  @relation("TicketCreator")
+  ticketComments  TicketComment[]
+  ticketLogs      TicketLog[]
+
+  @@index([orgId], map: "idx_users_org_id")
+  @@map("users")
+}
+
+model AuditLog {
+  id           BigInt   @id @default(autoincrement())
+  userId       String?  @map("user_id") @db.Uuid
+  orgId        String?  @map("org_id") @db.Uuid
+  action       String   @db.VarChar(64)
+  resourceType String?  @map("resource_type") @db.VarChar(32)
+  resourceId   String?  @map("resource_id") @db.VarChar(64)
+  ipAddress    String?  @map("ip_address") @db.VarChar(45)
+  userAgent    String?  @map("user_agent")
+  detail       Json?
+  result       String?  @db.VarChar(20)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user         User?         @relation(fields: [userId], references: [id])
+  organization Organization? @relation(fields: [orgId], references: [id])
+
+  @@index([userId], map: "idx_audit_user_id")
+  @@index([createdAt], map: "idx_audit_created_at")
+  @@map("audit_logs")
+}
+
+// ==================== 线索与测绘 ====================
+
+model AssetClue {
+  id           String    @id @default(uuid()) @db.Uuid
+  orgId        String    @map("org_id") @db.Uuid
+  type         String    @db.VarChar(32)
+  value        String    @db.VarChar(512)
+  description  String?
+  authorized   Boolean   @default(false)
+  authorizedAt DateTime? @map("authorized_at") @db.Date
+  status       String    @default("active") @db.VarChar(20)
+  createdById  String?   @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization    @relation(fields: [orgId], references: [id])
+  createdBy    User?           @relation("ClueCreator", fields: [createdById], references: [id])
+  taskClues    ScanTaskClue[]
+  assets       Asset[]
+
+  @@unique([orgId, type, value], map: "idx_clues_org_type_value")
+  @@index([orgId], map: "idx_clues_org_id")
+  @@map("asset_clues")
+}
+
+model ScanTask {
+  id           String    @id @default(uuid()) @db.Uuid
+  orgId        String    @map("org_id") @db.Uuid
+  name         String    @db.VarChar(128)
+  status       String    @default("pending") @db.VarChar(20)
+  scanTypes    Json      @default("[]") @map("scan_types")
+  options      Json      @default("{}")
+  scheduleType String    @default("once") @map("schedule_type") @db.VarChar(20)
+  cronExpr     String?   @map("cron_expr") @db.VarChar(64)
+  progress     Json      @default("{}")
+  stats        Json      @default("{}")
+  errorMessage String?   @map("error_message")
+  startedAt    DateTime? @map("started_at") @db.Timestamptz(6)
+  finishedAt   DateTime? @map("finished_at") @db.Timestamptz(6)
+  createdById  String?   @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization   @relation(fields: [orgId], references: [id])
+  createdBy    User?          @relation("TaskCreator", fields: [createdById], references: [id])
+  taskClues    ScanTaskClue[]
+  logs         ScanTaskLog[]
+  assets       Asset[]
+
+  @@index([orgId, status], map: "idx_scan_tasks_org_status")
+  @@map("scan_tasks")
+}
+
+model ScanTaskClue {
+  id      String @id @default(uuid()) @db.Uuid
+  taskId  String @map("task_id") @db.Uuid
+  clueId  String @map("clue_id") @db.Uuid
+
+  task ScanTask  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  clue AssetClue @relation(fields: [clueId], references: [id])
+
+  @@unique([taskId, clueId])
+  @@map("scan_task_clues")
+}
+
+model ScanTaskLog {
+  id        BigInt   @id @default(autoincrement())
+  taskId    String   @map("task_id") @db.Uuid
+  level     String   @db.VarChar(10)
+  step      String?  @db.VarChar(32)
+  message   String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  task ScanTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId], map: "idx_scan_task_logs_task_id")
+  @@map("scan_task_logs")
+}
+
+// ==================== 资产台账 ====================
+
+model Asset {
+  id             String    @id @default(uuid()) @db.Uuid
+  orgId          String    @map("org_id") @db.Uuid
+  type           String    @db.VarChar(32)
+  identifier     String    @db.VarChar(512)
+  domain         String?   @db.VarChar(256)
+  ip             String?   @db.VarChar(45)
+  port           Int?
+  protocol       String?   @db.VarChar(16)
+  title          String?   @db.VarChar(512)
+  fingerprint    Json      @default("{}")
+  sslCert        Json      @default("{}") @map("ssl_cert")
+  status         String    @default("discovered") @db.VarChar(32)
+  category       String    @default("known") @db.VarChar(32)
+  importance     String    @default("medium") @db.VarChar(16)
+  ownerId        String?   @map("owner_id") @db.Uuid
+  businessSystem String?   @map("business_system") @db.VarChar(128)
+  sourceClueId   String?   @map("source_clue_id") @db.Uuid
+  sourceTaskId   String?   @map("source_task_id") @db.Uuid
+  firstSeenAt    DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt     DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  confirmedAt    DateTime? @map("confirmed_at") @db.Timestamptz(6)
+  confirmedById  String?   @map("confirmed_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  owner        User?        @relation("AssetOwner", fields: [ownerId], references: [id])
+  sourceClue   AssetClue?   @relation(fields: [sourceClueId], references: [id])
+  sourceTask   ScanTask?    @relation(fields: [sourceTaskId], references: [id])
+  changes      AssetChange[]
+  alerts       Alert[]
+  risks        Risk[]
+  sourceRelations AssetRelation[] @relation("RelationSource")
+  targetRelations AssetRelation[] @relation("RelationTarget")
+  entryPaths   AttackPath[] @relation("PathEntry")
+  targetPaths  AttackPath[] @relation("PathTarget")
+
+  @@unique([orgId, identifier], map: "idx_assets_org_identifier")
+  @@index([orgId], map: "idx_assets_org_id")
+  @@index([type, status], map: "idx_assets_type_status")
+  @@index([lastSeenAt], map: "idx_assets_last_seen")
+  @@map("assets")
+}
+
+model AssetChange {
+  id         BigInt   @id @default(autoincrement())
+  assetId    String   @map("asset_id") @db.Uuid
+  changeType String   @map("change_type") @db.VarChar(32)
+  fieldName  String?  @map("field_name") @db.VarChar(64)
+  oldValue   Json?    @map("old_value")
+  newValue   Json?    @map("new_value")
+  detectedBy String?  @map("detected_by") @db.VarChar(32)
+  taskId     String?  @map("task_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([assetId], map: "idx_asset_changes_asset_id")
+  @@index([createdAt], map: "idx_asset_changes_created_at")
+  @@map("asset_changes")
+}
+
+// ==================== 监测与告警 (MVP2) ====================
+
+model MonitorPolicy {
+  id            String    @id @default(uuid()) @db.Uuid
+  orgId         String    @map("org_id") @db.Uuid
+  name          String    @db.VarChar(128)
+  intervalHours Int       @default(24) @map("interval_hours")
+  enabled       Boolean   @default(true)
+  scope         Json      @default("{}")
+  lastRunAt     DateTime? @map("last_run_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId], map: "idx_monitor_policies_org_id")
+  @@map("monitor_policies")
+}
+
+model AlertRule {
+  id         String   @id @default(uuid()) @db.Uuid
+  orgId      String   @map("org_id") @db.Uuid
+  name       String   @db.VarChar(128)
+  conditions Json     @default("{}")
+  severity   String   @default("medium") @db.VarChar(16)
+  enabled    Boolean  @default(true)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  alerts       Alert[]
+
+  @@index([orgId], map: "idx_alert_rules_org_id")
+  @@map("alert_rules")
+}
+
+model Alert {
+  id              String    @id @default(uuid()) @db.Uuid
+  orgId           String    @map("org_id") @db.Uuid
+  assetId         String?   @map("asset_id") @db.Uuid
+  type            String    @db.VarChar(32)
+  severity        String    @db.VarChar(16)
+  status          String    @default("open") @db.VarChar(20)
+  title           String    @db.VarChar(256)
+  description     String?
+  detail          Json      @default("{}")
+  ruleId          String?   @map("rule_id") @db.Uuid
+  acknowledgedBy  String?   @map("acknowledged_by") @db.Uuid
+  acknowledgedAt  DateTime? @map("acknowledged_at") @db.Timestamptz(6)
+  ticketId        String?   @map("ticket_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  asset        Asset?       @relation(fields: [assetId], references: [id])
+  rule         AlertRule?   @relation(fields: [ruleId], references: [id])
+  ticket       Ticket?      @relation(fields: [ticketId], references: [id])
+
+  @@index([orgId, status], map: "idx_alerts_org_status")
+  @@index([assetId], map: "idx_alerts_asset_id")
+  @@index([createdAt], map: "idx_alerts_created_at")
+  @@map("alerts")
+}
+
+model NotificationChannel {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @map("org_id") @db.Uuid
+  type      String   @db.VarChar(32)
+  name      String   @db.VarChar(128)
+  config    Json     @default("{}")
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId], map: "idx_notification_channels_org_id")
+  @@map("notification_channels")
+}
+
+// ==================== 风险与漏洞 (MVP3) ====================
+
+model Vulnerability {
+  id               String    @id @default(uuid()) @db.Uuid
+  cveId            String    @unique @map("cve_id") @db.VarChar(32)
+  title            String?   @db.VarChar(512)
+  description      String?
+  cvssScore        Decimal?  @map("cvss_score") @db.Decimal(3, 1)
+  severity         String?   @db.VarChar(16)
+  affectedProducts Json      @default("[]") @map("affected_products")
+  references       Json      @default("[]")
+  publishedAt      DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  risks Risk[]
+
+  @@map("vulnerabilities")
+}
+
+model Risk {
+  id          String    @id @default(uuid()) @db.Uuid
+  orgId       String    @map("org_id") @db.Uuid
+  assetId     String    @map("asset_id") @db.Uuid
+  type        String    @db.VarChar(32)
+  title       String    @db.VarChar(256)
+  description String?
+  severity    String    @db.VarChar(16)
+  score       Decimal?  @db.Decimal(5, 2)
+  cveId       String?   @map("cve_id") @db.VarChar(32)
+  status      String    @default("open") @db.VarChar(20)
+  evidence    Json      @default("{}")
+  remediation String?
+  detectedAt  DateTime  @default(now()) @map("detected_at") @db.Timestamptz(6)
+  fixedAt     DateTime? @map("fixed_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization   @relation(fields: [orgId], references: [id])
+  asset         Asset          @relation(fields: [assetId], references: [id])
+  vulnerability Vulnerability? @relation(fields: [cveId], references: [cveId])
+
+  @@unique([orgId, assetId, cveId], map: "idx_risks_org_asset_cve")
+  @@index([orgId, severity], map: "idx_risks_org_severity")
+  @@index([assetId], map: "idx_risks_asset_id")
+  @@index([status], map: "idx_risks_status")
+  @@map("risks")
+}
+
+model AssetRelation {
+  id             String   @id @default(uuid()) @db.Uuid
+  sourceAssetId  String   @map("source_asset_id") @db.Uuid
+  targetAssetId  String   @map("target_asset_id") @db.Uuid
+  relationType   String   @map("relation_type") @db.VarChar(32)
+  weight         Int      @default(1) @db.SmallInt
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  sourceAsset Asset @relation("RelationSource", fields: [sourceAssetId], references: [id], onDelete: Cascade)
+  targetAsset Asset @relation("RelationTarget", fields: [targetAssetId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceAssetId, targetAssetId, relationType], map: "idx_relations_unique")
+  @@index([sourceAssetId], map: "idx_relations_source")
+  @@index([targetAssetId], map: "idx_relations_target")
+  @@map("asset_relations")
+}
+
+model AttackPath {
+  id             String   @id @default(uuid()) @db.Uuid
+  orgId          String   @map("org_id") @db.Uuid
+  name           String?  @db.VarChar(128)
+  entryAssetId   String   @map("entry_asset_id") @db.Uuid
+  targetAssetId  String   @map("target_asset_id") @db.Uuid
+  pathNodes      Json     @default("[]") @map("path_nodes")
+  pathEdges      Json     @default("[]") @map("path_edges")
+  riskScore      Decimal? @map("risk_score") @db.Decimal(5, 2)
+  calculatedAt   DateTime @default(now()) @map("calculated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  entryAsset   Asset        @relation("PathEntry", fields: [entryAssetId], references: [id])
+  targetAsset  Asset        @relation("PathTarget", fields: [targetAssetId], references: [id])
+
+  @@index([orgId], map: "idx_attack_paths_org_id")
+  @@map("attack_paths")
+}
+
+// ==================== 工单 (MVP3) ====================
+
+model Ticket {
+  id           String    @id @default(uuid()) @db.Uuid
+  orgId        String    @map("org_id") @db.Uuid
+  ticketNo     String    @unique @map("ticket_no") @db.VarChar(32)
+  title        String    @db.VarChar(256)
+  description  String?
+  priority     String    @db.VarChar(16)
+  status       String    @default("open") @db.VarChar(20)
+  assigneeId   String?   @map("assignee_id") @db.Uuid
+  creatorId    String?   @map("creator_id") @db.Uuid
+  slaHours     Int?      @map("sla_hours")
+  dueAt        DateTime? @map("due_at") @db.Timestamptz(6)
+  closedAt     DateTime? @map("closed_at") @db.Timestamptz(6)
+  verifyResult Json      @default("{}") @map("verify_result")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization    @relation(fields: [orgId], references: [id])
+  assignee     User?           @relation("TicketAssignee", fields: [assigneeId], references: [id])
+  creator      User?           @relation("TicketCreator", fields: [creatorId], references: [id])
+  relations    TicketRelation[]
+  comments     TicketComment[]
+  logs         TicketLog[]
+  alerts       Alert[]
+
+  @@index([orgId, status], map: "idx_tickets_org_status")
+  @@index([assigneeId], map: "idx_tickets_assignee")
+  @@index([dueAt], map: "idx_tickets_due_at")
+  @@map("tickets")
+}
+
+model TicketRelation {
+  id           String @id @default(uuid()) @db.Uuid
+  ticketId     String @map("ticket_id") @db.Uuid
+  relationType String @map("relation_type") @db.VarChar(32)
+  relationId   String @map("relation_id") @db.Uuid
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId], map: "idx_ticket_relations_ticket_id")
+  @@index([relationType, relationId], map: "idx_ticket_relations_target")
+  @@map("ticket_relations")
+}
+
+model TicketComment {
+  id          String   @id @default(uuid()) @db.Uuid
+  ticketId    String   @map("ticket_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  content     String
+  attachments Json     @default("[]")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@index([ticketId], map: "idx_ticket_comments_ticket_id")
+  @@map("ticket_comments")
+}
+
+model TicketLog {
+  id        BigInt   @id @default(autoincrement())
+  ticketId  String   @map("ticket_id") @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  action    String   @db.VarChar(32)
+  oldValue  Json?    @map("old_value")
+  newValue  Json?    @map("new_value")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id])
+
+  @@index([ticketId], map: "idx_ticket_logs_ticket_id")
+  @@map("ticket_logs")
+}
